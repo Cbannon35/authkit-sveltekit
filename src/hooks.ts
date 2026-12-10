@@ -3,7 +3,7 @@ import type { AuthKitHandleOptions, AuthKitAuth } from './types.js';
 import type { createAuthService, AuthResult } from '@workos/authkit-session';
 import { configureAuthKit } from './config.js';
 import { prependSetCookies } from './server/adapters/cookie-forwarding.js';
-import { runWithRequestEvent } from './server/adapters/request-context.js';
+import { refreshedSessions, runWithRequestEvent } from './server/adapters/request-context.js';
 
 type AuthKitInstance = ReturnType<typeof createAuthService<Request, Response>>;
 
@@ -61,6 +61,15 @@ export function createAuthKitHandle(authKitInstance: AuthKitInstance): (options?
 
           event.locals.auth = createAuthKitAuth(authResult);
 
+          if (refreshedSessionData && authResult.user) {
+            refreshedSessions.set(event.request, {
+              accessToken: authResult.accessToken,
+              refreshToken: authResult.refreshToken,
+              user: authResult.user,
+              impersonator: authResult.impersonator,
+            });
+          }
+
           if (debug && authResult.user) {
             console.log('[AuthKit] User authenticated:', authResult.user.email);
           }
@@ -83,6 +92,7 @@ export function createAuthKitHandle(authKitInstance: AuthKitInstance): (options?
           }
 
           event.locals.auth = createEmptyAuth();
+          refreshedSessions.delete(event.request);
 
           return resolve(event);
         }

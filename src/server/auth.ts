@@ -4,7 +4,7 @@ import type { createAuthService } from '@workos/authkit-session';
 import { OAuthStateMismatchError, PKCECookieMissingError, SessionEncryptionError } from '@workos/authkit-session';
 import type { SignInOptions, AuthKitAuth } from '../types.js';
 import { applyCookies, appendHeaderBag } from './adapters/cookie-forwarding.js';
-import { getRequestEvent } from './adapters/request-context.js';
+import { getRequestEvent, refreshedSessions } from './adapters/request-context.js';
 
 type AuthKitInstance = ReturnType<typeof createAuthService<Request, Response>>;
 
@@ -73,7 +73,7 @@ export function createSignOut(authKitInstance: AuthKitInstance) {
 
 export function createSwitchOrganization(authKitInstance: AuthKitInstance) {
   return async (event: RequestEvent, { organizationId }: { organizationId: string }) => {
-    const session = await authKitInstance.getSession(event.request);
+    const session = refreshedSessions.get(event.request) ?? (await authKitInstance.getSession(event.request));
 
     if (!session) {
       throw new Error('User must be authenticated to switch organizations');

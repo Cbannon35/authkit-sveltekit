@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { RequestEvent } from '@sveltejs/kit';
+import type { Session } from '@workos/authkit-session';
 
 /**
  * Per-request store populated by `authKitHandle` at the top of the SvelteKit
@@ -33,3 +34,9 @@ export function getRequestEvent(): RequestEvent {
   }
   return event;
 }
+
+/**
+ * The request cookie still holds the refresh token that `authKitHandle` used.
+ * SvelteKit gives the route a copy of the `RequestEvent` with the same `Request`.
+ */
+export const refreshedSessions = new WeakMap<Request, Session>();

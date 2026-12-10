@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import type { RequestEvent } from '@sveltejs/kit';
 import { getPKCECookieNameForState } from '@workos/authkit-session';
 import { createAuthKitHandle } from '../hooks.js';
-import { createHandleCallback, createSignOut } from '../server/auth.js';
+import { createHandleCallback, createSignOut, createSwitchOrganization } from '../server/auth.js';
 
 type AuthKitInstance = Parameters<typeof createAuthKitHandle>[0];
 type Route = (event: RequestEvent) => Response | Promise<Response>;
@@ -12,6 +12,7 @@ const STATE = 'xyz';
 const VERIFIER_DELETE = `${getPKCECookieNameForState(STATE)}=; Path=/; Max-Age=0`;
 const REFRESHED = 'wos-session=refreshed-session; Path=/; HttpOnly; Secure; SameSite=Lax';
 const SIGNED_IN = 'wos-session=new-session; Path=/; HttpOnly; Secure; SameSite=Lax';
+const SWITCHED = 'wos-session=switched-session; Path=/; HttpOnly; Secure; SameSite=Lax';
 const CLEARED = 'wos-session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax';
 
 function makeInstance(overrides: Partial<AuthKitInstance> = {}): AuthKitInstance {
@@ -36,7 +37,8 @@ function makeInstance(overrides: Partial<AuthKitInstance> = {}): AuthKitInstance
 async function runHandle(instance: AuthKitInstance, path: string, route: Route): Promise<Response> {
   const url = new URL(path, ORIGIN);
   const event = { url, request: new Request(url), locals: {} } as unknown as RequestEvent;
-  return createAuthKitHandle(instance)()({ event, resolve: route });
+  // Match how SvelteKit passes the event to the route.
+  return createAuthKitHandle(instance)()({ event, resolve: (resolved) => route({ ...resolved }) });
 }
 
 describe('authKitHandle session cookies', () => {
@@ -82,5 +84,35 @@ describe('authKitHandle session cookies', () => {
     expect(response).toBe(routeResponse);
     expect(response.headers.getSetCookie()).toEqual(['theme=dark; Path=/']);
     expect(instance.saveSession).not.toHaveBeenCalled();
+  });
+
+  it('uses the refreshed session to switch organizations and puts the switched cookie last', async () => {
+    const getSession = vi.fn().mockResolvedValue({ refreshToken: 'used-refresh-token' });
+    const switchOrganization = vi.fn().mockResolvedValue({ encryptedSession: 'switched-session' });
+    const instance = makeInstance({
+      withAuth: vi.fn().mockResolvedValue({
+        auth: {
+          user: { id: 'user_test' },
+          sessionId: 'session_test',
+          accessToken: 'new-access-token',
+          refreshToken: 'new-refresh-token',
+        },
+        refreshedSessionData: 'refreshed-session',
+      }),
+      saveSession: vi.fn(async (_response: undefined, data: string) => ({
+        headers: { 'Set-Cookie': data === 'switched-session' ? SWITCHED : REFRESHED },
+      })),
+      getSession,
+      switchOrganization,
+    } as unknown as Partial<AuthKitInstance>);
+    const response = await runHandle(instance, '/dashboard', (event) =>
+      createSwitchOrganization(instance)(event, { organizationId: 'org_test' }),
+    );
+    expect(switchOrganization).toHaveBeenCalledWith(
+      { accessToken: 'new-access-token', refreshToken: 'new-refresh-token', user: { id: 'user_test' } },
+      'org_test',
+    );
+    expect(getSession).not.toHaveBeenCalled();
+    expect(response.headers.getSetCookie()).toEqual([REFRESHED, SWITCHED]);
   });
 });
